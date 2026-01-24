@@ -13,11 +13,12 @@ import (
 
 func defaultModelConfig() *model {
 	currentDir, _ := os.Getwd()
+	version := "v1.1.1"
 
 	return &model{
 		state:        StateInputNames,
 		baseDir:      currentDir,
-		header:       header.New("📋 FDPS - Busca de Comprovantes de Pagamento"),
+		header:       header.New("📋 FDPS - Busca de Comprovantes de Pagamento | " + version),
 		footer:       footer.New([]string{"Ctrl+S - Iniciar", "Ctrl+C - Sair"}),
 		inputPanel:   inputpanel.New(currentDir),
 		logPanel:     logpanel.New(),
