@@ -2,9 +2,7 @@ package internal
 
 import (
 	"fmt"
-	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -12,8 +10,8 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/ledongthuc/pdf"
 	pdfapi "github.com/pdfcpu/pdfcpu/pkg/api"
-	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 	pdfmodel "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 )
 
@@ -152,8 +150,10 @@ func (s *PdfScanner) processSingleProof(i, total int, proof *ProofOfPayment, nam
 		Text: fmt.Sprintf("🔍 Processando: %s", proof.Name),
 	}
 
-	f, err := os.Open(proof.Path)
-	defer f.Close()
+	f, r, err := pdf.Open(proof.Path)
+	defer func() {
+		_ = f.Close()
+	}()
 	if err != nil {
 		if s.msgChan != nil {
 			s.msgChan <- LogMessage{
@@ -163,49 +163,29 @@ func (s *PdfScanner) processSingleProof(i, total int, proof *ProofOfPayment, nam
 		return nil
 	}
 
-	ctx, err := pdfapi.ReadAndValidate(f, conf)
-	if err != nil {
-		if s.msgChan != nil {
-			s.msgChan <- LogMessage{
-				Text: fmt.Sprintf("⚠️  Erro ao ler %s: %v", proof.Name, err),
-			}
-		}
-		return nil
-	}
-
-	pageSelection, err := pdfapi.PagesForPageSelection(ctx.PageCount, nil, true, true)
-	if err != nil {
-		if s.msgChan != nil {
-			s.msgChan <- LogMessage{
-				Text: fmt.Sprintf("⚠️  Erro ao obter páginas de %s: %v", proof.Name, err),
-			}
-		}
-		return nil
-	}
-
 	var matchedNames []string
-	for pageNum, shouldProcess := range pageSelection {
-		if !shouldProcess {
+	pages := r.NumPage()
+	for pi := 1; pi <= pages; pi++ {
+		p := r.Page(pi)
+		if p.V.IsNull() || p.V.Key("Contents").Kind() == pdf.Null {
 			continue
 		}
 
-		pageContent, err := pdfcpu.ExtractPageContent(ctx, pageNum)
+		var sb strings.Builder
+		rows, _ := p.GetTextByRow()
+		for _, row := range rows {
+			for _, word := range row.Content {
+				sb.WriteString(word.S)
+			}
+		}
 
-		if err != nil {
-			if s.msgChan != nil {
-				s.msgChan <- LogMessage{
-					Text: fmt.Sprintf("⚠️  Erro ao ler  %s verifique o manualmente em: %s", proof.Name, proof.Path),
-				}
+		content := sb.String()
+		if content == "" {
+			s.msgChan <- LogMessage{
+				Text: fmt.Sprintf("⚠️  Erro ao ler  %s verifique o manualmente em: %s", proof.Name, proof.Path),
 			}
 			continue
 		}
-
-		contentBytes, err := io.ReadAll(pageContent)
-		if err != nil {
-			continue
-		}
-
-		content := string(contentBytes)
 
 		for employeeName, regexes := range nameRegexes {
 			if len(regexes) == 0 {
@@ -217,7 +197,7 @@ func (s *PdfScanner) processSingleProof(i, total int, proof *ProofOfPayment, nam
 			}
 
 			if len(regexes) == 1 {
-				proof.AddPage(employeeName, strconv.Itoa(pageNum))
+				proof.AddPage(employeeName, strconv.Itoa(pi))
 				continue
 			}
 
@@ -229,7 +209,7 @@ func (s *PdfScanner) processSingleProof(i, total int, proof *ProofOfPayment, nam
 			}
 
 			if matchCount >= (len(regexes)+1)/2 {
-				proof.AddPage(employeeName, strconv.Itoa(pageNum))
+				proof.AddPage(employeeName, strconv.Itoa(pi))
 				matchedNames = append(matchedNames, employeeName)
 			}
 		}
